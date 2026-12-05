@@ -40,6 +40,10 @@ describe('classifyJobError', () => {
     expect(classifyJobError('[chat(ollama:qwen2.5-coder:14b)] request (40101 tokens) exceeds the available context size (32768 tokens), try increasing it')).toBe('prompt_too_long');
   });
 
+  test('rate_limit — a tokens-per-minute 429 is a rate limit, not a context overflow', () => {
+    expect(classifyJobError('HTTP 429: rate limit exceeded: too many tokens per minute')).toBe('rate_limit');
+  });
+
   test('tool_unavailable — registry config', () => {
     expect(classifyJobError('tool "ghost" is not in the registry for this subagent')).toBe('tool_unavailable');
     expect(classifyJobError('tool "shell" is not available')).toBe('tool_unavailable');

@@ -28,8 +28,6 @@
  * always get a valid bucket (no nulls / undefined).
  */
 
-import { isContextOverflowText } from '../ai/errors.ts';
-
 export type ErrorCluster =
   | 'prompt_too_long'      // context overflow: Anthropic "prompt is too long", llama.cpp, others
   | 'tool_schema_mismatch' // model called tool with invalid arg shape
@@ -69,11 +67,12 @@ export function classifyJobError(lastError: string | null | undefined): ErrorClu
   // gbrain-internal errors first (most specific).
   if (/rate lease ".*" full/i.test(lastError)) return 'rate_lease_full';
 
-  // Context overflow: Anthropic's "prompt is too long", and every wording the
-  // shared CONTEXT_OVERFLOW_RE knows (llama.cpp's "exceeds the available
-  // context size", #9764). Checked before the HTTP buckets, whose status codes
-  // a token count can contain.
-  if (/prompt is too long/i.test(lastError) || /context.*length/i.test(lastError) || isContextOverflowText(lastError)) {
+  // Context overflow: Anthropic's "prompt is too long" and llama.cpp's
+  // "exceeds the available context size" (#9764). Not errors.ts's
+  // CONTEXT_OVERFLOW_RE: its "too many tokens" also matches a tokens-per-minute
+  // 429, which belongs in rate_limit.
+  if (/prompt is too long/i.test(lastError) || /context.*length/i.test(lastError) ||
+      /exceeds the available context size/i.test(lastError)) {
     return 'prompt_too_long';
   }
 

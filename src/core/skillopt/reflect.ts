@@ -28,7 +28,6 @@
 
 import { chat as gatewayChat, defaultMaxOutputTokens, type ChatResult } from '../ai/gateway.ts';
 import { resolveChatContextTokens } from '../ai/model-resolver.ts';
-import { isContextOverflowText } from '../ai/errors.ts';
 import { isSkilloptMustAbort } from './must-abort.ts';
 import { SKILLOPT_PURPOSE, type EditOp, type ScoredRollout, type Judge, type RuleCheck } from './types.ts';
 import type { RejectedEntry } from './rejected-buffer.ts';
@@ -400,14 +399,16 @@ const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(
 
 /**
  * Provider context-length rejections (Anthropic "prompt is too long", OpenAI
- * context_length_exceeded, llama.cpp "exceeds the available context size" via
- * the shared CONTEXT_OVERFLOW_RE), through wrapped causes.
+ * context_length_exceeded, llama.cpp "exceeds the available context size"),
+ * through wrapped causes. Not errors.ts's CONTEXT_OVERFLOW_RE: its "too many
+ * tokens" also matches a tokens-per-minute 429, which is a rate limit, and
+ * reflect has no status code to tell them apart.
  */
 function isContextOverflowError(err: unknown): boolean {
   let cur: unknown = err;
   for (let depth = 0; depth < 3 && cur != null; depth++) {
     const msgs = [(cur as { message?: unknown }).message, (cur as { error?: { message?: unknown } }).error?.message];
-    if (msgs.some((m) => typeof m === 'string' && (/context window/i.test(m) || isContextOverflowText(m)))) return true;
+    if (msgs.some((m) => typeof m === 'string' && /prompt is too long|context[_ ]length|maximum context|context window|exceeds the available context size/i.test(m))) return true;
     cur = (cur as { cause?: unknown }).cause;
   }
   return false;

@@ -253,11 +253,6 @@ export function providerContentBlockReason(err: unknown): string | undefined {
 
 const CONTEXT_OVERFLOW_RE = /context[_ ]length|maximum context|prompt is too long|too many (?:input )?tokens|input (?:is )?too long|exceeds the available context size/i;
 
-/** True when a provider error text names a context-length overflow, in any provider's wording CONTEXT_OVERFLOW_RE knows. */
-export function isContextOverflowText(text: string): boolean {
-  return CONTEXT_OVERFLOW_RE.test(text);
-}
-
 /**
  * GBRA-130: a provider refusal of one request's own input, which fails the same
  * way until that input changes: a content-policy block (`content_rejected`), or

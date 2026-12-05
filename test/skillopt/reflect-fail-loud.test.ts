@@ -190,6 +190,13 @@ describe('reflect context budgeting', () => {
     expect(msg.length).toBeLessThan(10_000);
   });
 
+  test('a tokens-per-minute 429 is not a context overflow', async () => {
+    const r = recorder(() => { throw new Error('429 Too Many Requests: rate limit exceeded: too many tokens per minute'); });
+    const res = await runReflect({ skillBodyText: '# S', ...FAILURE_ONLY, optimizerModel: PLAIN, chatFn: r.chatFn });
+    expect(res.errors).toHaveLength(1);
+    expect(res.errors[0]).not.toStartWith('reflect_failure_context_overflow');
+  });
+
   test('provider context-length rejection -> context_overflow', async () => {
     const r = recorder(() => { throw new Error('prompt is too long: 1707509 tokens > 1000000 maximum'); });
     const res = await runReflect({ skillBodyText: '# S', ...FAILURE_ONLY, optimizerModel: PLAIN, chatFn: r.chatFn });
