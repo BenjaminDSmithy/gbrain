@@ -28,8 +28,10 @@
  * always get a valid bucket (no nulls / undefined).
  */
 
+import { isContextOverflowText } from '../ai/errors.ts';
+
 export type ErrorCluster =
-  | 'prompt_too_long'      // Anthropic 400 "prompt is too long"
+  | 'prompt_too_long'      // context overflow: Anthropic "prompt is too long", llama.cpp, others
   | 'tool_schema_mismatch' // model called tool with invalid arg shape
   | 'tool_crash'           // tool.execute threw an Error (real bug)
   | 'tool_unavailable'     // tool not in registry for this subagent
@@ -67,8 +69,11 @@ export function classifyJobError(lastError: string | null | undefined): ErrorClu
   // gbrain-internal errors first (most specific).
   if (/rate lease ".*" full/i.test(lastError)) return 'rate_lease_full';
 
-  // Anthropic 400 prompt too long.
-  if (/prompt is too long/i.test(lastError) || /context.*length/i.test(lastError)) {
+  // Context overflow: Anthropic's "prompt is too long", and every wording the
+  // shared CONTEXT_OVERFLOW_RE knows (llama.cpp's "exceeds the available
+  // context size", #9764). Checked before the HTTP buckets, whose status codes
+  // a token count can contain.
+  if (/prompt is too long/i.test(lastError) || /context.*length/i.test(lastError) || isContextOverflowText(lastError)) {
     return 'prompt_too_long';
   }
 
@@ -96,11 +101,13 @@ export function classifyJobError(lastError: string | null | undefined): ErrorClu
     return 'malformed_json';
   }
 
-  // HTTP / upstream errors.
-  if (msg.includes('401') || msg.includes('unauthorized') || /api[- _]?key.*invalid/i.test(lastError)) {
+  // HTTP / upstream errors. Status codes match as whole numbers, like the 5xx
+  // bucket below: a token count ("40101 tokens") or a job id (14290) holding
+  // the digits is not an auth or rate-limit failure.
+  if (/\b401\b/.test(msg) || msg.includes('unauthorized') || /api[- _]?key.*invalid/i.test(lastError)) {
     return 'auth';
   }
-  if (msg.includes('429') || /rate[- _]?limit/i.test(lastError) || /too many requests/i.test(lastError)) {
+  if (/\b429\b/.test(msg) || /rate[- _]?limit/i.test(lastError) || /too many requests/i.test(lastError)) {
     return 'rate_limit';
   }
   if (/\b50[0-9]\b/.test(msg) || msg.includes('bad gateway') || msg.includes('service unavailable') ||

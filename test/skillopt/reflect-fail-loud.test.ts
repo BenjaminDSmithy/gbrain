@@ -15,8 +15,10 @@
  *   - budget exhaustion is rethrown, never converted to a reflect error.
  */
 
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { runReflect, runOneShotRewrite } from '../../src/core/skillopt/reflect.ts';
+import { buildRemediation } from '../../src/core/skillopt/remediation.ts';
+import { configureGateway, resetGateway } from '../../src/core/ai/gateway.ts';
 import { BudgetExhausted } from '../../src/core/budget/budget-tracker.ts';
 import type { ChatOpts, ChatResult } from '../../src/core/ai/gateway.ts';
 import type { ScoredRollout } from '../../src/core/skillopt/types.ts';
@@ -193,6 +195,68 @@ describe('reflect context budgeting', () => {
     const res = await runReflect({ skillBodyText: '# S', ...FAILURE_ONLY, optimizerModel: PLAIN, chatFn: r.chatFn });
     expect(res.errors).toHaveLength(1);
     expect(res.errors[0]).toStartWith('reflect_failure_context_overflow: prompt is too long');
+  });
+});
+
+/**
+ * An optimizer served by llama.cpp (llama-server, or Ollama on its llama.cpp
+ * runner) refuses an oversize prompt with a 400 whose text says neither
+ * "prompt is too long" nor "context length". src/core/ai/errors.ts already
+ * reads it as a context overflow (CONTEXT_OVERFLOW_RE, #9764); reflect must
+ * too, or the receipt tells the operator the provider call failed instead of
+ * naming the context fix. The reply is a measured Ollama 0.40.13 body, served
+ * by a fake /v1 endpoint through the real gateway chat().
+ */
+describe('reflect on a llama.cpp context overflow', () => {
+  const OLLAMA_MODEL = 'ollama:qwen2.5-coder:14b';
+  const OVERSIZE_400 = {
+    error: {
+      message: 'request (40101 tokens) exceeds the available context size (32768 tokens), try increasing it',
+      type: 'invalid_request_error',
+      param: null,
+      code: null,
+    },
+  };
+  let server: ReturnType<typeof Bun.serve>;
+  let calls = 0;
+
+  beforeAll(() => {
+    server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      async fetch(req) {
+        if (new URL(req.url).pathname !== '/v1/chat/completions') return new Response('not found', { status: 404 });
+        await req.text();
+        calls++;
+        return Response.json(OVERSIZE_400, { status: 400 });
+      },
+    });
+    configureGateway({
+      chat_model: OLLAMA_MODEL,
+      embedding_model: 'openai:text-embedding-3-large',
+      embedding_dimensions: 1536,
+      expansion_model: OLLAMA_MODEL,
+      base_urls: { ollama: `http://127.0.0.1:${server.port}/v1` },
+      env: { OPENAI_API_KEY: 'stub' },
+    });
+  });
+
+  afterAll(() => {
+    server.stop(true);
+    resetGateway();
+  });
+
+  test('"exceeds the available context size" -> context_overflow and the context remediation', async () => {
+    calls = 0;
+    const res = await runReflect({ skillBodyText: '# S', ...FAILURE_ONLY, optimizerModel: OLLAMA_MODEL });
+    expect(calls).toBe(1);
+    expect(res.errors).toHaveLength(1);
+    expect(res.errors[0]).toStartWith('reflect_failure_context_overflow: ');
+    expect(res.errors[0]).toContain('request (40101 tokens) exceeds the available context size (32768 tokens)');
+    const remediation = buildRemediation(res.errors);
+    expect(remediation.map((e) => e.code)).toEqual(['reflect_context_overflow']);
+    expect(remediation[0]!.fix).toContain('larger context window');
+    expect(remediation[0]!.fix).not.toContain('gbrain models doctor');
   });
 });
 

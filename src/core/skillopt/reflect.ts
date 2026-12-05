@@ -28,6 +28,7 @@
 
 import { chat as gatewayChat, defaultMaxOutputTokens, type ChatResult } from '../ai/gateway.ts';
 import { resolveChatContextTokens } from '../ai/model-resolver.ts';
+import { isContextOverflowText } from '../ai/errors.ts';
 import { isSkilloptMustAbort } from './must-abort.ts';
 import { SKILLOPT_PURPOSE, type EditOp, type ScoredRollout, type Judge, type RuleCheck } from './types.ts';
 import type { RejectedEntry } from './rejected-buffer.ts';
@@ -397,12 +398,16 @@ function classifyEditsReply(
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** Provider context-length rejections (Anthropic "prompt is too long", OpenAI context_length_exceeded), through wrapped causes. */
+/**
+ * Provider context-length rejections (Anthropic "prompt is too long", OpenAI
+ * context_length_exceeded, llama.cpp "exceeds the available context size" via
+ * the shared CONTEXT_OVERFLOW_RE), through wrapped causes.
+ */
 function isContextOverflowError(err: unknown): boolean {
   let cur: unknown = err;
   for (let depth = 0; depth < 3 && cur != null; depth++) {
     const msgs = [(cur as { message?: unknown }).message, (cur as { error?: { message?: unknown } }).error?.message];
-    if (msgs.some((m) => typeof m === 'string' && /prompt is too long|context[_ ]length|maximum context|context window/i.test(m))) return true;
+    if (msgs.some((m) => typeof m === 'string' && (/context window/i.test(m) || isContextOverflowText(m)))) return true;
     cur = (cur as { cause?: unknown }).cause;
   }
   return false;

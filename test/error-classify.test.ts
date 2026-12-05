@@ -34,6 +34,12 @@ describe('classifyJobError', () => {
     expect(classifyJobError('context length exceeded')).toBe('prompt_too_long');
   });
 
+  test('prompt_too_long — llama.cpp context overflow (llama-server, Ollama)', () => {
+    // The same text src/core/ai/errors.ts reads as a context overflow (#9764).
+    // "40101 tokens" holds the digits 401, which the auth bucket must not take.
+    expect(classifyJobError('[chat(ollama:qwen2.5-coder:14b)] request (40101 tokens) exceeds the available context size (32768 tokens), try increasing it')).toBe('prompt_too_long');
+  });
+
   test('tool_unavailable — registry config', () => {
     expect(classifyJobError('tool "ghost" is not in the registry for this subagent')).toBe('tool_unavailable');
     expect(classifyJobError('tool "shell" is not available')).toBe('tool_unavailable');
@@ -69,6 +75,22 @@ describe('classifyJobError', () => {
   test('rate_limit — upstream 429', () => {
     expect(classifyJobError('429 Too Many Requests')).toBe('rate_limit');
     expect(classifyJobError('rate limit exceeded')).toBe('rate_limit');
+  });
+
+  test('auth / rate_limit — a bare status code still matches', () => {
+    expect(classifyJobError('HTTP 401')).toBe('auth');
+    expect(classifyJobError('request failed with status 401 (no body)')).toBe('auth');
+    expect(classifyJobError('HTTP 429')).toBe('rate_limit');
+    expect(classifyJobError('upstream returned status=429')).toBe('rate_limit');
+  });
+
+  test('auth / rate_limit — 401 or 429 inside a larger number does not match', () => {
+    // A token count, a job id, a row count or a hex value can hold the
+    // digits; only the status code as a whole number is the signal.
+    expect(classifyJobError('model returned 40101 tokens before the worker stopped')).toBe('unknown');
+    expect(classifyJobError('worker lost job 14290 mid-run')).toBe('unknown');
+    expect(classifyJobError('job 3401 stalled')).toBe('unknown');
+    expect(classifyJobError('checksum 0x4291 mismatch on row 1429')).toBe('unknown');
   });
 
   test('http_5xx — upstream server errors', () => {
